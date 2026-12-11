@@ -22,6 +22,30 @@ library(sf)
 library(patchwork)
 
 res <- params$track_results
+
+# Columns added in the current version of the App; older result tables may lack them
+for (cn in c("sensor_quality_flag", "pct_locations_in_us", "n_locations_outside_us",
+             "n_locations_sensor_dropped", "region_flag", "wind_fix_timing", "solar_fix_timing",
+             "wind_n_fixes_pre_operational", "wind_n_fixes_post_operational", "wind_n_fixes_unknown_year",
+             "solar_n_fixes_pre_operational", "solar_n_fixes_post_operational", "solar_n_fixes_unknown_year")) {
+  if (!cn %in% names(res)) res[[cn]] <- NA
+}
+
+# Type of evidence behind each overlap (same definition as the AMORE Catalog):
+#   Fix-based : at least one recorded location within the buffer (direct evidence)
+#   Path-only : only the straight line between consecutive locations passes through the buffer
+#   None      : no overlap
+evidence_of <- function(overlaps, n_points) {
+  dplyr::case_when(
+    overlaps %in% TRUE & !is.na(n_points) & n_points > 0 ~ "Fix-based",
+    overlaps %in% TRUE                                  ~ "Path-only",
+    overlaps %in% FALSE                                 ~ "None",
+    TRUE                                                ~ NA_character_
+  )
+}
+res$wind_evidence  <- evidence_of(res$overlaps_wind,  res$n_wind_points_in_buffer)
+res$solar_evidence <- evidence_of(res$overlaps_solar, res$n_solar_points_in_buffer)
+
 n_tracks_total <- if (!is.null(res) && nrow(res) > 0) length(unique(res$track_id)) else 0
 
 # Dynamic figure height so the quality scorecard (one row per track, faceted
@@ -60,6 +84,9 @@ na_dash <- function(x) ifelse(is.na(x), "-", x)
 
 **Taxa present:** `r if (all(is.na(res$taxon))) "(not available)" else paste(sort(unique(na.omit(res$taxon))), collapse = ", ")`
 
+**Locations analysed:** `r format(sum(res$n_locations, na.rm = TRUE), big.mark = ",")`
+`r if (any(!is.na(res$n_locations_outside_us))) paste0("(", format(sum(res$n_locations_outside_us, na.rm = TRUE), big.mark = ","), " further locations lay outside the US analysis region and were not analysed", if (any(!is.na(res$n_locations_sensor_dropped) & res$n_locations_sensor_dropped > 0)) paste0("; ", format(sum(res$n_locations_sensor_dropped, na.rm = TRUE), big.mark = ","), " were dropped by the sensor filter") else "", ")")`
+
 ## Data quality summary
 
 ```{r quality-scorecard, fig.width=9, fig.height=fig_h_scorecard}
@@ -92,7 +119,7 @@ ggplot(scorecard_data, aes(x = value, y = track_id)) +
   theme_minimal()
 ```
 
-```{r quality-table}
+```{r quality-table, results='asis'}
 quality_display <- res %>%
   mutate(
     pct_days_monitored = pmin(100, 100 * n_days_monitored / duration_days)
@@ -104,35 +131,45 @@ quality_display <- res %>%
     `Duration (days)` = duration_days,
     `Days monitored` = n_days_monitored,
     `Days monitored (%)` = pct_days_monitored,
-    `Median fix interval (h)` = median_fix_interval_hours
+    `Median fix interval (h)` = median_fix_interval_hours,
+    `Sensors` = na_dash(sensor_quality_flag),
+    `In US (%)` = pct_locations_in_us,
+    `Dropped (sensor)` = n_locations_sensor_dropped
   )
 
-knitr::kable(
+cat("\\small\n\n")
+print(knitr::kable(
   quality_display, booktabs = TRUE, format.args = list(big.mark = ","),
-  digits = c(0, 0, 0, 1, 0, 0, 1)
-)
+  digits = c(0, 0, 0, 1, 0, 0, 1, 0, 1, 0)
+))
+cat("\n\n\\normalsize\n\n")
 ```
 
 *"Days monitored" is the count of distinct calendar days represented by the
 point set used for the infrastructure overlap test below; "Days monitored (%)" 
-is that count as a percentage of "Duration (days)."
+is that count as a percentage of "Duration (days)." "Sensors" is the result of the
+sensor filter ("high_resolution": GPS-type sensors only; "coarse_flagged": only coarser
+sensors such as Argos or radio, kept because the track has no GPS-type locations; "mixed":
+both kept). "In US (%)" is the share of the track's locations inside the US analysis region;
+only those locations are analysed. Tracks with no US locations are listed with zero locations.
 
 ## Key exposure highlights
 
 ```{r highlights, results='asis'}
 if (nrow(res) > 0) {
-  pct_wind_overlap  <- 100 * mean(res$overlaps_wind, na.rm = TRUE)
-  pct_solar_overlap <- 100 * mean(res$overlaps_solar, na.rm = TRUE)
-  n_wind_overlap    <- sum(res$overlaps_wind, na.rm = TRUE)
-  n_solar_overlap   <- sum(res$overlaps_solar, na.rm = TRUE)
+  n_w_assessed <- sum(!is.na(res$wind_evidence));  n_s_assessed <- sum(!is.na(res$solar_evidence))
+  n_wind_fix   <- sum(res$wind_evidence  %in% "Fix-based"); n_wind_path  <- sum(res$wind_evidence  %in% "Path-only")
+  n_solar_fix  <- sum(res$solar_evidence %in% "Fix-based"); n_solar_path <- sum(res$solar_evidence %in% "Path-only")
+  n_wind_overlap  <- n_wind_fix + n_wind_path
+  n_solar_overlap <- n_solar_fix + n_solar_path
 
   cat(sprintf(
-    "- **%.0f%%** of tracks (%d of %d) came within the buffer of at least one **wind turbine** at some point (point-confirmed or interpolated path).\n",
-    pct_wind_overlap, n_wind_overlap, nrow(res)
+    "- **%d of %d** tracks (%.0f%%) had a recorded location within the buffer of at least one **wind turbine** (fix-based overlap); a further **%d** overlapped only along the line between consecutive locations (path-only).\n",
+    n_wind_fix, n_w_assessed, ifelse(n_w_assessed > 0, 100 * n_wind_fix / n_w_assessed, 0), n_wind_path
   ))
   cat(sprintf(
-    "- **%.0f%%** of tracks (%d of %d) came within the buffer of at least one **solar array** at some point.\n",
-    pct_solar_overlap, n_solar_overlap, nrow(res)
+    "- **%d of %d** tracks (%.0f%%) had a recorded location within the buffer of at least one **solar array** (fix-based overlap); a further **%d** overlapped only along the line between consecutive locations (path-only).\n",
+    n_solar_fix, n_s_assessed, ifelse(n_s_assessed > 0, 100 * n_solar_fix / n_s_assessed, 0), n_solar_path
   ))
 
   top_wind_idx <- which.max(res$pct_wind_points_in_buffer)
@@ -207,12 +244,14 @@ if (nrow(exposure_long) > 0) {
 
 ## Infrastructure overlap summary
 
-Overlap evidence is either **1) point-confirmed**, where a recorded GPS
-fix actually fell within the buffer, or **2) track-only**, where the 
-interpolated path between two consecutive fixes passed within the
-buffer, but neither did. "N turbines"/"N arrays" below
-combines both kinds, while the exposure-intensity columns 
-(points/days/visits/distance) are **point-confirmed only**.
+Overlap evidence is either **1) fix-based**, where a recorded location
+actually fell within the buffer, or **2) path-only**, where the
+interpolated path between two consecutive locations passed within the
+buffer, but no location did. Fix-based overlap is the direct evidence;
+path-only overlap is inferred and weaker. "N turbines"/"N arrays" below
+combines both kinds, while the exposure-intensity columns
+(points/days/visits/distance) are **fix-based only**. Only locations inside the
+US analysis region are analysed, and the path is broken wherever an animal left it.
 
 ### Overview
 
@@ -252,13 +291,18 @@ operational year), "post-operational" (entirely after), "spanning" (before
 and after), "mixed" (track overlaps multiple facilities with different
 operational years).*
 
+*The categories above compare the whole tracking period with each facility's
+operational year. The fix-level tables under Wind and Solar below use the date of
+each location actually inside the buffer, which shows whether the animal was there
+before or after start-up.*
+
 ### Wind
 
 ```{r overlap-table-wind, results='asis'}
 wind_display <- res %>%
   transmute(
     `Track ID` = track_id,
-    `Overlap?` = yn(overlaps_wind),
+    `Evidence` = na_dash(wind_evidence),
     `N turbines` = n_turbines_overlap,
     `Pts in buffer (%)` = pct_wind_points_in_buffer,
     `Days in buffer (%)` = pct_wind_days_in_buffer,
@@ -278,6 +322,22 @@ print(knitr::kable(
   digits = c(0, 0, 0, 0, 0, 0, 1, 0, 0, 0)
 ))
 cat("\n\n\\normalsize\n\n")
+```
+
+```{r fix-timing-wind, results='asis'}
+if (any(!is.na(res$wind_fix_timing))) {
+  cat("**Timing of the locations inside the buffer** (fix-based overlap only; relative to the earliest operational year of the turbines in range)\n\n")
+  ft <- res %>%
+    filter(!is.na(wind_fix_timing)) %>%
+    transmute(`Track ID` = track_id,
+              `Before start-up` = wind_n_fixes_pre_operational,
+              `After start-up` = wind_n_fixes_post_operational,
+              `Unknown year` = wind_n_fixes_unknown_year,
+              `Fix timing` = wind_fix_timing)
+  cat("\\small\n\n")
+  print(knitr::kable(ft, booktabs = TRUE, format.args = list(big.mark = ","), digits = c(0, 0, 0, 0, 0)))
+  cat("\n\n\\normalsize\n\n")
+}
 ```
 
 ```{r height-table, results='asis'}
@@ -376,7 +436,7 @@ if (height_pts_available && nrow(wind_height_pts) > 0) {
 solar_display <- res %>%
   transmute(
     `Track ID` = track_id,
-    `Overlap?` = yn(overlaps_solar),
+    `Evidence` = na_dash(solar_evidence),
     `N arrays` = n_solar_arrays_overlap,
     `Pts in buffer (%)` = pct_solar_points_in_buffer,
     `Days in buffer (%)` = pct_solar_days_in_buffer,
@@ -393,6 +453,22 @@ print(knitr::kable(
   digits = c(0, 0, 0, 0, 0, 0, 1, 0, 0, 0)
 ))
 cat("\n\n\\normalsize\n\n")
+```
+
+```{r fix-timing-solar, results='asis'}
+if (any(!is.na(res$solar_fix_timing))) {
+  cat("**Timing of the locations inside the buffer** (fix-based overlap only; relative to the earliest operational year of the arrays in range)\n\n")
+  ft <- res %>%
+    filter(!is.na(solar_fix_timing)) %>%
+    transmute(`Track ID` = track_id,
+              `Before start-up` = solar_n_fixes_pre_operational,
+              `After start-up` = solar_n_fixes_post_operational,
+              `Unknown year` = solar_n_fixes_unknown_year,
+              `Fix timing` = solar_fix_timing)
+  cat("\\small\n\n")
+  print(knitr::kable(ft, booktabs = TRUE, format.args = list(big.mark = ","), digits = c(0, 0, 0, 0, 0)))
+  cat("\n\n\\normalsize\n\n")
+}
 ```
 
 ```{r height-table-solar, results='asis'}
@@ -466,8 +542,7 @@ if (height_pts_available && nrow(solar_height_pts) > 0) {
 ## Map
 
 ```{r map-setup}
-# wind_pts/solar_polys arrive in whatever the App's working CRS was
-# (Conus Albers when solar was checked, otherwise a local UTM zone) --
+# wind_pts/solar_polys arrive in the App's working CRS (Conus Albers) --
 # reproject everything to WGS84 once, here, for plotting.
 wind_wgs84 <- if (!is.null(params$wind_pts) && nrow(params$wind_pts) > 0) {
   sf::st_transform(params$wind_pts, 4326)
@@ -494,9 +569,16 @@ build_track_lines <- function(pts_sf) {
   ids <- unique(pts_sf$track_id)
   lines <- lapply(ids, function(tid) {
     sub <- pts_sf[pts_sf$track_id == tid, ]
-    if (nrow(sub) < 2) return(NULL)
-    coords <- sf::st_coordinates(sub)[, c("X", "Y"), drop = FALSE]
-    sf::st_sfc(sf::st_linestring(coords), crs = sf::st_crs(sub))
+    # Points carry a segment id: the line is BROKEN wherever the animal left the
+    # US analysis region, so it never cuts across the country between the exit
+    # and re-entry locations. Each segment needs at least 2 points.
+    seg <- if ("segment" %in% names(sub)) sub$segment else rep(1L, nrow(sub))
+    mats <- lapply(split(seq_len(nrow(sub)), seg), function(ix) {
+      if (length(ix) < 2) NULL else sf::st_coordinates(sub[ix, ])[, c("X", "Y"), drop = FALSE]
+    })
+    mats <- Filter(Negate(is.null), unname(mats))
+    if (length(mats) == 0) return(NULL)
+    sf::st_sfc(sf::st_multilinestring(mats), crs = sf::st_crs(sub))
   })
   keep <- !vapply(lines, is.null, logical(1))
   if (!any(keep)) return(NULL)
@@ -647,7 +729,9 @@ if (has_layer) {
 polygons with a diamond marker at their centroids. If tracks are geographically 
 dispersed (e.g. separate breeding/wintering areas, or multiple distinct 
 individuals/locations), thisoverview will span that full extent. See the 
-per-track maps below for a zoomed view of each individual's own local area.*
+per-track maps below for a zoomed view of each individual's own local area.
+Only locations inside the US analysis region are shown, and a track's line is
+broken where the animal left it.*
 
 ### Individual track maps
 
@@ -726,9 +810,23 @@ if (!is.null(tracks_wgs84) && nrow(tracks_wgs84) > 0) {
 }
 ```
 
+## Methods notes
+
+- **US analysis region:** only locations inside the US analysis region (US land plus
+  Exclusive Economic Zone) are analysed.
+- **Sensors:** GPS-type sensors are kept per location. Coarser sensors (Argos, radio,
+  acoustic or unknown) are kept only for tracks with no GPS-type locations; other sensor
+  types are dropped.
+- **Buffer:** a location counts as overlapping when it lies within the buffer distance of a
+  turbine or of a solar array footprint.
+- **Distances:** closest approach and median distance are measured to the nearest facility
+  anywhere in the US, using only the analysed locations.
+- **Overlap is not impact:** overlap describes co-occurrence of tracked animals and mapped
+  facilities. It does not measure collision, avoidance, displacement or any demographic effect.
+
 ## Data sources
 
-- **Wind:** U.S. Wind Turbine Database (USWTDB), USGS/LBNL/American Clean
+- **Wind:** U.S. Wind Turbine Database (USWTDB, V9.1, 2026-09-28), USGS/LBNL/American Clean
   Power Association. CC BY 3.0.
 - **Solar:** Ground-Mounted Solar Energy in the United States (GM-SEUS),
   Stid et al., Michigan State University. CC BY 4.0 (v2.0, Zenodo record

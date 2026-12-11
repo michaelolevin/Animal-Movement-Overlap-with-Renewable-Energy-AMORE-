@@ -1,0 +1,6 @@
+data/raw
+data/output
+artifacts
+renv/library
+renv/staging
+.git

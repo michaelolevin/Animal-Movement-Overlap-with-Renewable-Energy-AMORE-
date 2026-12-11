@@ -11,27 +11,37 @@
     {
       "id": "include_wind",
       "name": "Check wind turbine overlap",
-      "description": "Whether to check the tracking data against the USGS/LBNL/ACP U.S. Wind Turbine Database (USWTDB).",
+      "description": "Whether to check the tracking data against the USGS/LBNL/ACP U.S. Wind Turbine Database (USWTDB), using the version bundled with this App (V9.1, 2026-09-28).",
       "defaultValue": true,
       "type": "CHECKBOX"
     },
     {
       "id": "include_solar",
       "name": "Check solar array overlap",
-      "description": "Whether to check the tracking data against the Ground-Mounted Solar Energy in the United States (GM-SEUS) dataset.",
+      "description": "Whether to check the tracking data against the Ground-Mounted Solar Energy in the United States (GM-SEUS) dataset bundled with this App. GM-SEUS covers the contiguous US only, so locations in Alaska or Hawaii cannot overlap it.",
       "defaultValue": true,
       "type": "CHECKBOX"
     },
     {
-      "id": "query_region_mode",
-      "name": "Infrastructure query region",
-      "description": "How to define the search region used to fetch candidate infrastructure. 'bbox' uses one buffered bounding box for the whole dataset (simple, but can be very large/wasteful for wide-ranging or migratory tracks). 'trajectory' queries with one buffered bounding box per track instead, merging results -- tighter for wide-ranging or migratory data, at the cost of more API calls.",
-      "type": "RADIOBUTTONS",
-      "defaultValue": "bbox",
-      "options": [
-        { "value": "bbox", "displayText": "Single bounding box for the whole study" },
-        { "value": "trajectory", "displayText": "One bounding box per track" }
-      ]
+      "id": "clip_to_us",
+      "name": "Analyse only locations inside the US analysis region",
+      "description": "Locations outside the US analysis region (US land plus Exclusive Economic Zone) are left out before anything else is computed. The track line and the visit bouts are broken at excursions abroad, so a track is never connected straight across the US between an exit and a re-entry location. The output reports how many locations were outside (n_locations_outside_us, pct_locations_in_us, region_flag). Tracks with no US locations are still listed, with region_flag = no_us_locations and zero locations. Turn off only to analyse every location regardless of country.",
+      "defaultValue": true,
+      "type": "CHECKBOX"
+    },
+    {
+      "id": "sensor_filter_enabled",
+      "name": "Filter locations by sensor (tag) type",
+      "description": "Per location: GPS-type sensors (gps, gnss, atlas-geolocation, geolocation-api) are kept. Coarser sensors (argos-doppler-shift, radio-transmitter, acoustic-telemetry, or an unknown type) are kept only for a track that has no GPS-type locations. All other sensor types (bird-ring, natural-mark, solar-geolocator, sigfox-geolocation) are dropped. The output reports the result (sensor_quality_flag, sensor_types_used, sensor_types_dropped, n_locations_sensor_dropped).",
+      "defaultValue": true,
+      "type": "CHECKBOX"
+    },
+    {
+      "id": "mix_flagged_with_primary",
+      "name": "Keep coarse-sensor locations alongside GPS-type locations",
+      "description": "Only used when the sensor filter is on. If checked, coarse-sensor locations are kept even when a track also has GPS-type locations (the track is then flagged 'mixed'). Off by default, matching the AMORE Catalog.",
+      "defaultValue": false,
+      "type": "CHECKBOX"
     },
     {
       "id": "enable_thinning",
@@ -44,7 +54,7 @@
       "id": "thinning_max_locations",
       "name": "Max locations per track for overlap test (if thinning enabled)",
       "description": "When thinning is enabled, tracks with more locations than this are evenly subsampled down to approximately this many points before the overlap test.",
-      "defaultValue": 5000,
+      "defaultValue": 20000,
       "type": "INTEGER"
     },
     {
@@ -86,24 +96,56 @@
       "from": "data/auxiliary/user-files/provided-app-files/gmseus_arrays/"
     },
     {
+      "settingId": "uswtdb_turbines",
+      "from": "data/auxiliary/user-files/provided-app-files/uswtdb_turbines/"
+    },
+    {
+      "settingId": "us_region",
+      "from": "data/auxiliary/user-files/provided-app-files/us_region/"
+    },
+    {
       "settingId": "report_template",
       "from": "data/auxiliary/user-files/provided-app-files/report_template/"
     }
   ],
   "dependencies": {
     "R": [
-      { "name": "move2" },
-      { "name": "sf" },
-      { "name": "dplyr" },
-      { "name": "purrr" },
-      { "name": "tibble" },
-      { "name": "httr2" },
-      { "name": "rmarkdown" },
-      { "name": "knitr" },
-      { "name": "ggplot2" },
-      { "name": "patchwork" },
-      { "name": "scales" },
-      { "name": "shiny" }
+      {
+        "name": "move2"
+      },
+      {
+        "name": "sf"
+      },
+      {
+        "name": "dplyr"
+      },
+      {
+        "name": "purrr"
+      },
+      {
+        "name": "bit64"
+      },
+      {
+        "name": "tibble"
+      },
+      {
+        "name": "rmarkdown"
+      },
+      {
+        "name": "knitr"
+      },
+      {
+        "name": "ggplot2"
+      },
+      {
+        "name": "patchwork"
+      },
+      {
+        "name": "scales"
+      },
+      {
+        "name": "shiny"
+      }
     ]
   },
   "license": {
@@ -126,7 +168,10 @@
       "middleInitials": "O.",
       "lastName": "Levin",
       "email": "brighthabitatresearch@gmail.com",
-      "roles": ["author", "creator"],
+      "roles": [
+        "author",
+        "creator"
+      ],
       "orcid": "0000-0003-4831-2567",
       "affiliation": "Bright Habitat Research",
       "affiliationRor": null

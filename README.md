@@ -16,22 +16,33 @@ infrastructure's impacts on animal movement.
 For the movement data associated with each individual tracked in the input
 dataset, this MoveApp:
 
-1. Checks for spatial overlap (within a configurable buffer distance)
+1. Clips locations to the **US analysis region** (US land plus the US
+   Exclusive Economic Zone, so offshore turbines are covered) and, per fix,
+   keeps only locations from sensor types suited to a 1 km-scale overlap test
+   (GPS-type sensors; coarse sensors such as Argos or geolocators are
+   dropped unless the settings say otherwise). Both steps are on by default
+   and are reported per track (see *Settings*).
+2. Checks for spatial overlap (within a configurable buffer distance)
    with wind turbines in the **U.S. Wind Turbine Database (USWTDB)** and
    solar arrays in the **Ground-Mounted Solar Energy in the US (GM-SEUS)**
    dataset, and reports how much of the track's exposure that represents
    (e.g. percent of tested fixes/days within the buffer, number and
    duration of distinct "visits" to the buffer, distances).
-2. Where spatial overlap is found, classifies the tracking period relative to
+   Evidence is reported as **fix-based** (at least one recorded location in
+   the buffer) or **path-only** (only the interpolated path between fixes
+   passed through it), so the two are never conflated.
+3. Where spatial overlap is found, classifies the tracking period relative to
    the infrastructure's operational year as `pre-operational`,
    `post-operational`, `spanning`, or `mixed` (i.e., movement data spans
    multiple facilities with different operational years).
-3. Reports data-quality metrics (number of locations, tracking duration,
+   Timing is also classified per fix (counts of pre- and post-operational
+   fixes in the buffer).
+4. Reports data-quality metrics (number of locations, tracking duration,
    days monitored, median fix interval) for every track, without applying
    a fixed pass/fail threshold -- what counts as "enough" data for a
    follow-up impact analysis depends on the taxon and research question,
    so the App presents the metrics and leaves that judgment to the user.
-4. Optionally (see *Height analysis* below) reports the height of locations
+5. Optionally (see *Height analysis* below) reports the height of locations
    near infrastructure, relative to a hazard-relevant reference: the wind
    rotor-swept zone for turbines, and a single assumed panel height for
    solar arrays (which have no per-array height field to look up the way
@@ -55,9 +66,10 @@ mounted arrays (solar).
 
 **Geographic scope:** this App is only applicable for datasets collected in
 the **United States**, as both energy infrastructure datasets (USWTDB and
-GM-SEUS) are U.S.-specific. Tracks entirely outside the contiguous extent of
-USWTDB/GM-SEUS coverage will show no overlap by default -- this is expected
-and not an error (see *Most common errors* below).
+GM-SEUS) are U.S.-specific. GM-SEUS covers the contiguous US only. Locations
+outside the US analysis region are excluded from the overlap test, and tracks
+with no US locations stay in the output as a flagged row (see *Most common
+errors* below).
 
 #### Required data properties
 
@@ -116,7 +128,14 @@ SDK's `appArtifactPath()` function (per the
     (`n_wind_visit_bouts`/`wind_longest_buffer_bout_hours` and solar
     equivalents -- see the bout definition below), and both the nearest
     and median distance to infrastructure across all tested fixes
-    (`nearest_turbine_dist_m`/`wind_dist_median_m` and solar equivalents).
+    (`nearest_turbine_dist_m`/`wind_dist_median_m` and solar equivalents;
+    always measured against the national layers).
+  - **Region and sensor columns**: `region_flag` (`in_us_only`,
+    `partly_outside_us`, `no_us_locations`), `n_locations_outside_us`,
+    `pct_locations_in_us`, `sensor_quality_flag`, `sensor_types_used`,
+    `sensor_types_dropped` and `n_locations_sensor_dropped`. Fix-level timing
+    counts (`wind_`/`solar_n_pre/post_operational`) and study, buffer and
+    source-file identifiers are also included.
   - **Temporal relation** (`wind_temporal_relation`/
     `solar_temporal_relation`): the track's timing relative to the
     infrastructure's operational year -- see *Documentation* above for the
@@ -165,8 +184,8 @@ SDK's `appArtifactPath()` function (per the
     height-vs-distance-to-nearest-array scatter (all tested fixes, not just
     buffer-zone ones, so the trend on both sides of the buffer line is
     visible).
-  - **Map**: an overview map plus one zoomed panel per track,
-    with wind turbines as small triangles and solar arrays as shaded
+  - **Map**: an overview map plus one zoomed panel per track
+    (lines break at excursions outside the US region), with wind turbines as small triangles and solar arrays as shaded
     polygons. Each solar array also gets a small diamond marker at its
     centroid that stays visible at larger scales when the polygon itself may be 
     dwarfed.
@@ -184,12 +203,14 @@ used in `RFunction.R`.*
   tracking data against the USWTDB. Default: `TRUE` (on).
 - `Check solar array overlap` (include_solar): Whether to check the
   tracking data against the GM-SEUS dataset. Default: `TRUE` (on).
-- `Infrastructure query region` (query_region_mode): How to define the
-  search region used to fetch candidate infrastructure -- `"bbox"` uses one
-  buffered bounding box for the whole dataset; `"trajectory"` queries with
-  one buffered bounding box per track instead, merging results. See *Scale
-  and performance* below for why this matters for wide-ranging or migratory
-  data. Default: `"bbox"`.
+- `Analyse only locations inside the US analysis region` (clip_to_us):
+  Clips each track to US land plus the US EEZ before any overlap test.
+  Default: `TRUE`.
+- `Filter locations by sensor (tag) type` (sensor_filter_enabled): Applies
+  the per-fix sensor filter, dropping coarse-sensor locations. Default: `TRUE`.
+- `Keep coarse-sensor locations alongside GPS-type locations`
+  (mix_flagged_with_primary): Only matters when the filter is on; keeps
+  coarse-sensor fixes in tracks that also have GPS-type fixes. Default: `FALSE`.
 - `Thin locations for overlap test on very large tracks` (enable_thinning):
   For extremely high-frequency/long-duration tracks, optionally subsample
   locations before the infrastructure overlap test (data-quality metrics
@@ -198,11 +219,11 @@ used in `RFunction.R`.*
 - `Max locations per track for overlap test (if thinning enabled)`
   (thinning_max_locations): When thinning is enabled, tracks with more
   locations than this are evenly subsampled down to approximately this many
-  points before the overlap test. Default: `5000`.
+  points before the overlap test. Default: `20000`.
 - `Analyze location height relative to infrastructure`
   (include_height_analysis): If the input data includes a recognized
   Movebank height field, reports the height of locations near both
-  turbines and solar arrays. Default: `FALSE` (off).
+  turbines and solar arrays. Default: `TRUE` (on).
 - `Assumed solar panel height (m)` (solar_assumed_panel_height_m): Only
   used when height analysis (above) is on, `height_above_ground_level` is
   available, and solar overlap checking is on. GM-SEUS has no per-array
@@ -234,6 +255,9 @@ The input data is returned completely unchanged -- no columns are added,
 removed, or modified, and no locations are filtered out of the returned
 object.
 
+The US clip and sensor filter apply only to the App's own calculations;
+the returned data keeps every location.
+
 All of this App's results (e.g., overlap flags, distances, temporal
 classifications, and quality metrics) are written only to the two
 artefacts described above (`renewable_overlap_summary.csv` and
@@ -243,13 +267,13 @@ artefacts described above (`renewable_overlap_summary.csv` and
 
 - No infrastructure found: expected and not an error for tracks outside the
   U.S., or in U.S. regions without nearby wind/solar development.
-- GM-SEUS load failures: this App reads a small bundled extract, shipped as
-  a MoveApps fixed auxiliary file (`gmseus_arrays`, resolved at runtime via
-  `resolve_app_file("gmseus_arrays")`) rather than the live/full
-  dataset -- see *Auxiliary files* below. If that file is missing (e.g. not
-  committed, or a fresh clone of the repo before running
-  `data-raw/extract_gmseus_arrays.R`), solar checks fail gracefully
-  (logged, solar columns left `NA`) rather than failing the whole run.
+- Bundled-layer load failures: the App reads the wind, solar and US-region
+  layers from bundled auxiliary files (see *Auxiliary files* below). If one
+  is missing (e.g. a fresh clone before the files are added), that layer
+  fails gracefully (logged, its columns left `NA`) rather than failing the
+  whole run.
+- Tracks with no US locations are kept as a row with
+  `region_flag = no_us_locations` and zero locations.
 
 ### Null or error handling
 
@@ -271,8 +295,6 @@ artefacts described above (`renewable_overlap_summary.csv` and
 
 - **Setting `include_wind` / `include_solar`:** if neither is set, the App
   still runs and produces quality metrics with all overlap columns `NA`.
-- **Setting `query_region_mode`:** an unrecognized value falls back to
-  `"bbox"` with a logged warning, rather than erroring.
 - **Setting `include_height_analysis`:** if on but no recognized height
   column is found on the input data, height columns are `NA` and this is
   logged, not silently ignored (see *Height analysis*).
@@ -285,7 +307,7 @@ artefacts described above (`renewable_overlap_summary.csv` and
 
 ## Height analysis
 
-Off by default. When enabled, the App looks for a recognized Movebank
+On by default. When enabled, the App looks for a recognized Movebank
 height field on the input data, checked in this priority order:
 
 1. **`height_above_ground_level`** -- true height above ground. This is the
@@ -359,58 +381,51 @@ handles each differently:
 - **Many individuals per study**: tracks are processed and summarized one
   at a time, so memory use doesn't scale with the number of concurrent
   individuals held in memory at once.
-- **Wide-ranging / migratory extents**: a bounding box around a track that
-  spans a huge area (e.g. a bird migrating between continents) can include
-  enormous empty interior, pulling in far more candidate infrastructure
-  than actually matters and inflating query size. `query_region_mode =
-  "trajectory"` instead queries USWTDB with one buffered bounding box per
-  track rather than one box for the whole study, avoiding the empty gap
-  between disjoint areas (e.g. separate breeding and wintering grounds).
-  This does mean one API call per track rather than one per study, so for
-  studies with very many individuals it trades more requests for tighter
-  queries -- a natural future enhancement would cluster nearby tracks into
-  shared boxes rather than querying every track separately. This only
-  affects which infrastructure is *fetched as a candidate* -- the overlap
-  test itself always uses full-resolution points regardless of this
-  setting. GM-SEUS needs no equivalent since it's loaded in full from the
-  small bundled extract.
+- **Wide-ranging / migratory extents**: all infrastructure layers are
+  bundled, so nothing is fetched per query. Each track is clipped to the
+  US region first, and the overlap test uses spatially-indexed predicates on
+  only the facilities near that track. Tracks are processed one at a time
+  with error handling, so one failing track does not stop the run.
 
 ## Data sources & licensing
 
 - **USWTDB**: Hoen, B.D. et al., USGS/LBNL/American Clean Power Association.
-  CC BY 3.0. Queried live via the [USWTDB REST API](https://eerscmap.usgs.gov/uswtdb/api-doc/)
-  at runtime (a PostgREST-style API with column-range filtering, not a
-  spatial/GIS query service).
+  CC BY 3.0. Version 9.1, bundled as a cleaned GeoPackage (`-9999` sentinel
+  values removed, geometries repaired), identical to the AMORE catalog
+  workflow.
 - **GM-SEUS**: Stid et al., Michigan State University. CC BY 4.0
-  (attribution required; v2.0, [Zenodo record 19581821](https://zenodo.org/records/19581821)).
-  The full release is distributed as one large (~3.7GB) zip; this App instead
-  bundles a small, slimmed-down extract of just the array layer and fields
-  it needs, permitted under the CC-BY 4.0 license with attribution. See
-  `data-raw/extract_gmseus_arrays.R` for how to regenerate this extract
-  from a fresh GM-SEUS release, and *Auxiliary files* below for how it's
-  shipped and loaded.
+  (attribution required; v2.1, [Zenodo record 21445384](https://zenodo.org/records/21445384),
+  doi:10.5281/zenodo.21445384). The full release is distributed as one large
+  (~3.7GB) zip; this App instead bundles just the array layer and fields it
+  needs, permitted under the CC-BY 4.0 license with attribution. The bundled
+  file is the same cleaned GeoPackage the AMORE catalog workflow uses
+  (`prepare_gmseus()` in the catalog's `00b_prepare_infrastructure.R`); see
+  *Auxiliary files* below for how it's shipped and loaded.
+- **US analysis region**: US land (Natural Earth states) plus the US
+  Exclusive Economic Zone (Flanders Marine Institute, 2023, Marine Regions
+  Maritime Boundaries v12, https://doi.org/10.14284/632), simplified and
+  buffered 5 km; 50 states only.
 
 ## Auxiliary files
 
-This App ships two **fixed auxiliary files** (App-developer-provided
+This App ships four **fixed auxiliary files** (App-developer-provided
 files, not something the App user uploads), each declared in
 `appspec.json` under `providedAppFiles`. Rather than calling
-`getAppFilePath()` directly, `RFunction.R` resolves both through a small
+`getAuxiliaryFilePath()` directly, `RFunction.R` resolves both through a small
 wrapper, `resolve_app_file()`: the SDK's documented examples aren't fully
-consistent about whether `getAppFilePath()` returns a file path directly
+consistent about whether `getAuxiliaryFilePath()` returns a file path directly
 or the containing folder, so the wrapper handles either case (if the
 resolved path is a directory, it looks inside for the single non-hidden
 file). This is safer than assuming one convention and keeps each file's
 on-disk location an implementation detail of the MoveApps SDK either way:
 
-- **`gmseus_arrays`** (`settingId: "gmseus_arrays"`): the bundled GM-SEUS
-  array extract described above. Lives in the repo at
-  `data/auxiliary/user-files/provided-app-files/gmseus_arrays/` (exactly
-  one non-hidden file in that folder). Resolved in `RFunction.R`'s
-  `fetch_gmseus()` via `resolve_app_file("gmseus_arrays")`. To update it
-  (e.g. a new GM-SEUS release), regenerate with
-  `data-raw/extract_gmseus_arrays.R` and replace the committed file in
-  that same folder.
+- **`gmseus_arrays`**: the bundled GM-SEUS array layer (one file in
+  `data/auxiliary/user-files/provided-app-files/gmseus_arrays/`).
+- **`uswtdb_turbines`**: the cleaned USWTDB V9.1 GeoPackage (folder
+  `uswtdb_turbines/`).
+- **`us_region`**: the US analysis region GeoPackage (folder `us_region/`).
+  All three are produced by the AMORE catalog scripts (`00b` and `00c`) and
+  loaded in `RFunction.R`; to update one, replace the file in its folder.
 - **`report_template`** (`settingId: "report_template"`): the
   `report_template.Rmd` used to render `renewable_overlap_report.pdf`.
   Lives in the repo at

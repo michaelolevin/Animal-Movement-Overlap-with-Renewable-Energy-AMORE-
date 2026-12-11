@@ -75,7 +75,7 @@ RUN R -e 'renv::restore(confirm = FALSE)'
 # packages are the ones the report and knitr::kable tables pull in beyond that.
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends perl xz-utils \
+    && apt-get install -y --no-install-recommends perl xz-utils curl ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL https://github.com/rstudio/tinytex-releases/releases/download/daily/TinyTeX-1-linux-x86_64.tar.xz \
        | tar -xJ -C /opt \
